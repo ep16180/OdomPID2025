@@ -1,0 +1,575 @@
+# ---------------------------------------------------------------------------- #
+#                                                                              #
+# 	Module:       main.py                                                      #
+# 	Author:       szhu                                                         #
+# 	Created:      4/5/2025, 2:51:53 PM                                         #
+# 	Description:  V5 project                                                   #
+#                                                                              #
+# ---------------------------------------------------------------------------- #
+
+# Library imports
+from vex import *
+
+brain=Brain()
+controller = Controller()
+
+DriveLU = Motor(Ports.PORT20, True)
+DriveLD = Motor(Ports.PORT11, True)
+DriveRU = Motor(Ports.PORT10, True)
+DriveRD = Motor(Ports.PORT1, True)
+DriveLeft = MotorGroup(DriveLD,DriveLU)
+DriveRight = MotorGroup(DriveRD,DriveRU)
+intakeL = Motor(Ports.PORT2, True)
+intakeR = Motor(Ports.PORT5)
+intake = MotorGroup(intakeL, intakeR)
+armR = Motor(Ports.PORT12, True)
+armL = Motor(Ports.PORT9)
+arm = MotorGroup(armR, armL)
+dunker = Motor(Ports.PORT18)
+
+clamp = DigitalOut(brain.three_wire_port.g)
+doinker = DigitalOut(brain.three_wire_port.h)
+
+color = Optical(Ports.PORT6)
+distance = Distance(Ports.PORT19)
+color2 = Optical(Ports.PORT7)
+inertial = Inertial(Ports.PORT18)
+rotation = Rotation(Ports.PORT21)
+lowerSwitch = DigitalIn(brain.three_wire_port.f)
+# upperSwitch = DigitalIn(brain.three_wire_port.a)
+
+Err_th = 5
+targetX = 0
+gps_x_offset_mm = 155#150
+# gps_x_offset_new_mm = 190.5 #105
+
+gps_y_offset_mm = -187.5 #-200
+
+# gps = Gps(Ports.PORT16, gps_x_offset_mm, gps_y_offset_mm, MM, 90)
+odom = Rotation(Ports.PORT13)
+
+inertial_starting_deg = 0
+# odom_location = [0.0, -70.0, 0.0, 0.0] #abs x in, abs y in, abs rotation deg, odom_reading_deg
+odom_location = [0.0, 0.0, inertial_starting_deg, 0.0] #test
+
+INTAKE_V_PC = 100
+
+def debug():
+    global odom_location
+    while True:
+        controller.screen.clear_screen()
+        controller.screen.set_cursor(1,1)
+        controller.screen.print("x:{0:.1f}".format(odom_location[0]))
+        controller.screen.set_cursor(2,1)
+        controller.screen.print("y:{0:.1f}".format(odom_location[1]))
+        controller.screen.set_cursor(3,1)
+        controller.screen.print("dir:{0:.1f}".format(odom_location[2]))
+
+        brain.screen.clear_screen()
+        brain.screen.set_cursor(1,1)
+        brain.screen.print("x:{}".format(odom_location[0]))
+        brain.screen.set_cursor(2,1)
+        brain.screen.print("y:{}".format(odom_location[1]))
+
+        # print("{0:.1f},{1:.1f},{2:.1f}".format(brain.timer.time(MSEC), odom_location[3], DriveLeft.position(DEGREES)))
+        wait(100)
+
+def sinc(x):
+    if x == 0:
+        return 1
+    else:
+        return math.sin(x) / x
+
+def odometry_update():
+    global odom_location
+    absolute_x = 0
+    absolute_y = 0
+
+    while True:
+        pre_x = odom_location[0]
+        pre_y = odom_location[1]
+        pre_dir_deg = odom_location[2]
+        pre_odom_reading_deg = odom_location[3]
+
+        current_odom_reading_deg = odom.position(DEGREES)
+        current_direction_deg = inertial.rotation(DEGREES)
+
+        d_odom_length_in = (current_odom_reading_deg - pre_odom_reading_deg) * 8.66/360
+        d_direction_rad = (current_direction_deg - pre_dir_deg) * math.pi / 180
+
+        relative_y = d_odom_length_in * sinc(d_direction_rad)
+        sinc2 = sinc(d_direction_rad/2)
+        relative_x = d_odom_length_in * d_direction_rad / 2 * sinc2 * sinc2
+        
+        pre_dir_rad = pre_dir_deg * math.pi / 180
+        s = math.sin(pre_dir_rad)
+        c = math.cos(pre_dir_rad)
+        absolute_x = pre_x + (relative_x * c + relative_y * s)
+        absolute_y = pre_y + (relative_y * c - relative_x * s)
+
+        odom_location = [absolute_x, absolute_y, current_direction_deg, current_odom_reading_deg]
+
+        wait(1)
+
+def PID_Drive(inches, turngoal, V_MX_MAG=60, kp=0.35, kd=0.3, ki=0.01, timeout_flag=True, timeout=6000, tkp=0.8, tkd=0.7, tki=0.01, baseV=60):
+    global current_pos_DEG, Distance_DEG, error, velocity, vexcode_brain_precision, vexcode_console_precision, sign
+    loop = 0
+    state = 0
+    DriveLeft.stop()
+    DriveRight.stop()
+    DriveLeft.set_position(0, DEGREES)    
+    DriveRight.set_position(0, DEGREES)
+    # setRot()
+    if timeout_flag==False:
+        timeout_MSEC = abs(inches * 0.1 * 1000)
+    else:
+        timeout_MSEC= timeout
+    V_TH = 2
+    velocity = 9999 #preset value so that the loop can begin
+    error = 9999#0
+    Ierror = 0
+    Derror = 0
+    pre_error = 0
+    # V_MX_MAG = 60                                   
+    if inches < 0:
+        sign = -1
+    else:
+        sign = 1
+    # Distance_DEG = ((inches) * 720) / 39.37007 #GR=1/2.5
+    # Distance_DEG = ((inches) * 900) / 39.37007 #GR=1/2
+    Distance_DEG = ((inches) * 830.7692308) / 39.37007 #GR=3/5
+    Err_th = 5#10 #Distance_DEG * 0.2
+    I_th = Distance_DEG * 0.1
+    CONV_DEG_TO_PCT = 100/180
+    turnError = 9999
+    IturnError = 0
+    DturnError = 0
+    current_dir_DEG = 0
+    preTurnError = 0
+    DriveLeft.spin(FORWARD)
+    DriveRight.spin(FORWARD)
+    DriveLeft.set_position(0, DEGREES)    
+    DriveRight.set_position(0, DEGREES)
+    brain.timer.clear()
+    while (abs(error) > Err_th) and brain.timer.time(MSEC) < timeout_MSEC:
+        #adjusting angle
+        current_dir_DEG = inertial.rotation(DEGREES)
+        turnError = turngoal - current_dir_DEG
+        IturnError = IturnError + turnError
+        DturnError = turnError - preTurnError
+        turnV = turnError * tkp + DturnError * tkd + IturnError * tki
+        turnVPCT = turnV * CONV_DEG_TO_PCT
+        turnVPCT = min(100, max(-100, turnVPCT))
+        lv = turnVPCT
+        rv = -1 * turnVPCT
+        preTurnError = turnError
+        #driving forward
+        Lpos = DriveLeft.position(DEGREES)
+        Rpos = DriveRight.position(DEGREES)
+        current_pos_DEG = (Lpos - Rpos)/2
+        # current_pos_DEG = Lpos
+        error = Distance_DEG - current_pos_DEG
+        Ierror = Ierror + error
+        if error > I_th:# or error <= 3:
+            Ierror = 0
+        Derror = error - pre_error
+        if False: #math.fabs(error) > math.fabs(Err_th):
+            velocity = baseV * sign
+        else:
+            velocity = error * kp + Derror * kd + Ierror * ki
+            velocity = min(V_MX_MAG, max(-V_MX_MAG, velocity))
+        pre_error = error
+        final_lv = velocity + lv
+        final_rv = velocity + rv
+        if final_lv > 100:
+            final_lv = 100
+        if final_lv < -100:
+            final_lv = -100
+        if final_rv > 100:
+            final_rv = 100
+        if final_rv < -100:
+            final_rv = -100
+        DriveLeft.set_velocity(final_lv, PERCENT)
+        DriveRight.set_velocity(-final_rv, PERCENT)
+        # brain.screen.clear_screen()
+        # brain.screen.set_cursor(1, 1)
+        # brain.screen.print("d:{0:.1f},v:{1:.1f}".format(Distance_DEG, velocity))
+        # brain.screen.set_cursor(2, 1)
+        # brain.screen.print("e:{0:.1f},d:{1:.1f}".format(error, Derror))
+        # brain.screen.set_cursor(2, 1)
+        # brain.screen.print("I:{0:.1f},t:{1:.1f}".format(Ierror, brain.timer.time(SECONDS)))
+        # print("-------------")
+        # print("dis:{0:.1f},c:{1:.1f}".format(Distance_DEG, current_pos_DEG))
+        # print("e:{0:.1f},d:{1:.1f}".format(error, Derror))
+        # print("I:{0:.1f},t:{1:.1f}".format(Ierror, brain.timer.time(MSEC)))
+        # print("L:{0:.1f},R:{1:.1f}".format(Lpos, Rpos))
+        # print("FLV:{0:.1f}".format(final_lv))
+        # print("OV:{0:.1f}".format(velocity))
+        # print("loop:{}".format(loop))
+        # print("{0:.1f},{1:.1f},{2:.1f},{3:.1f},{4:.1f},{5:.1f}".format(final_lv,error, current_pos_DEG,brain.timer.time(MSEC),inertial.acceleration(YAXIS),current_dir_DEG))
+        # print("---------------")
+        # print("Color: {}".format(DRingColor))
+        # print("Dist: {}".format(DRingDist))
+        # # print("IRF: {}".format(intakeRediretFlag))
+        # print("OCD: {}".format(OppositeColorDetected))
+        # print("ACD: {}".format(AllianceColorDetected))
+        # print("NCD: {}".format(NeutralColorDetected))
+        # print("{0:.1f},{1:.1f},{2:.1f},{3:.1f},{4:.1f},{5:.1f},{6:.1f}".format(lv,turnError, velocity,DturnError,current_dir_DEG,final_lv, final_rv))
+        # print("turngoal:{0:.1f},tc:{1:.1f}".format(turngoal, current_dir_DEG))
+        # print("te:{0:.1f},td:{1:.1f}".format(turnError, DturnError))
+        # print("tI:{0:.1f},t:{1:.1f}".format(IturnError, brain.timer.time(SECONDS)))
+        # print("Lv:{0:.1f},Rv:{1:.1f}".format(lv, rv))
+        loop = loop + 1
+        wait(20, MSEC)
+    brain.timer.clear()
+    DriveLeft.stop(BRAKE)
+    DriveRight.stop(BRAKE)
+    print("-=-=End Drive=-=-")
+
+def PID_Turn(degrees, kp=0.85, kd=0.9, ki=0.01, runtime=5, err_th=2, V_TH=3):
+    brain.timer.clear()
+    DriveLeft.stop()
+    DriveRight.stop()
+    DriveLeft.set_position(0, DEGREES)
+    DriveRight.set_position(0, DEGREES)
+    turngoal = degrees
+    CONV_DEG_TO_PCT = 100/180
+    vPCT = 9999
+    error = 9999
+    Ierror = 0
+    pre_error = 0
+    Derror = 0
+    I_th = degrees * 0.1
+    V_TH = 2
+    err_th = 1#5
+    DriveLeft.spin(FORWARD)
+    DriveRight.spin(REVERSE)
+    brain.screen.clear_screen() 
+    brain.timer.clear()
+    while ((math.fabs(vPCT) > V_TH) or (math.fabs(error) > err_th)) and (brain.timer.time(SECONDS) < runtime):
+        # current_dir_DEG = brain_inertial.rotation(DEGREES)
+        current_dir_DEG = inertial.rotation(DEGREES)
+        error = degrees - current_dir_DEG
+        Ierror = Ierror + error
+        if error <= err_th or error > I_th:
+            Ierror = 0
+        Derror = error - pre_error
+        velocity = error * kp + Derror * kd + Ierror * ki
+        vPCT = velocity * CONV_DEG_TO_PCT
+        vPCT = min(100, max(-100, vPCT))
+        lv = vPCT 
+        rv = vPCT
+        pre_error = error
+        DriveLeft.set_velocity(lv, PERCENT)
+        DriveRight.set_velocity(rv, PERCENT)
+        # print("===========")
+        # print("d:{0:.1f},c:{1:.1f}".format(degrees,current_dir_DEG))
+        # print("P:{0:.1f},D:{1:.1f}".format(error, Derror))
+        # print("I:{0:.1f},V:{1:.1f}".format(Ierror, vPCT))
+        # print("t:{0:.1f}".format(brain.timer.time(SECONDS)))
+        # brain.screen.set_cursor(1, 1)
+        # brain.screen.print("d:{0:.1f},c:{1:.1f}".format(degrees,current_dir_DEG))
+        # brain.screen.set_cursor(2, 1)
+        # brain.screen.print("P:{0:.1f},D:{1:.1f}".format(error, Derror))
+        # brain.screen.set_cursor(3,1)
+        # brain.screen.print("I:{0:.1f}".format(Ierror))
+        # brain.screen.set_cursor(4,1)
+        # brain.screen.print("t:{0:.1f}".format(brain.timer.time(SECONDS)))
+        wait(20)
+    DriveLeft.stop()
+    DriveRight.stop()
+    brain.timer.clear()
+    print("-=-=End Turn=-=-")
+
+def oPID_Drive(tx, ty, direction=1, curve=False, V_MX_MAG=60, kp=0.35, kd=0.6, ki=0.01, timeout_flag=True, timeout=6000, tkp=0.4, tkd=0.7, tki=0.01, baseV=60): #0.8 tkp old
+    global current_pos_DEG, Distance_DEG, error, velocity, sign, odom_location
+    loop = 0
+    targetX = tx
+    Distance_DEG = 0
+    DriveLeft.stop()
+    DriveRight.stop()
+    DriveLeft.set_position(0, DEGREES)    
+    DriveRight.set_position(0, DEGREES)
+    # setRot()
+    # inches = math.sqrt(tx*tx + ty*ty)
+    # turngoal = math.atan(ty/tx)
+    if timeout_flag == True:
+        timeout_MSEC= timeout
+    V_TH = 2
+    velocity = 9999 #preset value so that the loop can begin
+    error = 9999#0
+    Ierror = 0
+    Derror = 0
+    pre_error = 0
+    # V_MX_MAG = 60                                   
+    # if inches < 0:
+    #     sign = -1
+    # else:
+    #     sign = 1
+    y_error_in = 9999
+    x_error_in = 9999
+    I_th = 0
+    # Distance_DEG = ((inches) * 720) / 39.37007 #GR=1/2.5
+    # Distance_DEG = ((inches) * 900) / 39.37007 #GR=1/2
+    # Distance_DEG = ((inches) * 830.7692308) / 39.37007 #GR=3/5
+    Err_th = 0
+    Err_th = 25#10 #Distance_DEG * 0.2
+    initial_relX = tx - odom_location[0]
+    initial_relY = ty - odom_location[1]
+    error_dist_in = math.sqrt((tx - odom_location[0]) * (tx - odom_location[0]) + (ty - odom_location[1]) * (ty - odom_location[1]))
+    I_th = error_dist_in * 0.1
+    CONV_DEG_TO_PCT = 100/180
+    initial_angle = odom_location[2]
+    turnError = 9999
+    IturnError = 0
+    DturnError = 0
+    current_dir_DEG = 0
+    preTurnError = 0
+    x_err_th_in = 2
+    y_err_th_in = 2
+    # starting_x = odom_location[0]
+    # starting_y = odom_location[1]
+    DriveLeft.spin(FORWARD)
+    DriveRight.spin(FORWARD)
+    DriveLeft.set_position(0, DEGREES)    
+    DriveRight.set_position(0, DEGREES)
+    brain.timer.clear()
+    kv = 0
+    oerror = 9999
+    oErrTH = error_dist_in * 0.2
+    while (abs(oerror) > Err_th) and brain.timer.time(MSEC) < timeout_MSEC : #and x_error_in < x_err_th_in and y_error_in < y_err_th_in:
+        #adjusting angle
+        curr_x = odom_location[0]
+        curr_y = odom_location[1]
+        x_error_in = tx - curr_x
+        y_error_in = ty - curr_y
+        # current_dir_DEG = (inertial.rotation(DEGREES) + odom_location[2])/2
+        # turnError = turngoal - current_dir_DEG
+        if False:# oerror > oErrTH:
+           turnError = convert_atan_to_rotation(coordinate_to_angle_deg(x_error_in, y_error_in), x_error_in)
+        else:
+            turnError = initial_angle - odom_location[2]
+        IturnError = IturnError + turnError
+        DturnError = turnError - preTurnError
+        turnV = turnError * tkp + DturnError * tkd + IturnError * tki
+        turnVPCT = turnV * CONV_DEG_TO_PCT
+        turnVPCT = min(100, max(-100, turnVPCT))
+        lv = turnVPCT
+        rv = -1 * turnVPCT
+        preTurnError = turnError
+        #driving forward
+        
+        # Lpos = DriveLeft.position(DEGREES)
+        # Rpos = DriveRight.position(DEGREES)
+        # current_pos_DEG = (Lpos - Rpos)/2
+        error_dist_in = math.sqrt(x_error_in * x_error_in + y_error_in * y_error_in)
+        oerror = direction*((error_dist_in) * 830.7692308) / 39.37007
+        # oerror = direction * error_dist_in
+        if initial_relX * x_error_in < 0 or initial_relY * y_error_in < 0:
+            oerror = -oerror
+        # error = Distance_DEG - current_pos_DEG
+        
+        Ierror = Ierror + oerror
+        if oerror > I_th:# or error <= 3:
+            Ierror = 0
+        Derror = oerror - pre_error
+        if False: #math.fabs(error) > math.fabs(Err_th):
+            velocity = baseV * sign
+        else:
+            velocity = oerror * kp + Derror * kd + Ierror * ki
+            velocity = min(V_MX_MAG, max(-V_MX_MAG, velocity))
+        pre_error = oerror
+        final_lv = velocity + lv
+        final_rv = velocity + rv
+        if final_lv > 100:
+            final_lv = 100
+        if final_lv < -100:
+            final_lv = -100
+        if final_rv > 100:
+            final_rv = 100
+        if final_rv < -100:
+            final_rv = -100
+
+        #s-curve
+        kv = loop*loop
+        if kv > 1:
+            kv = 1
+        DriveLeft.set_velocity(final_lv*kv, PERCENT)
+        DriveRight.set_velocity(-final_rv*kv, PERCENT)
+
+        # print("{0:.1f},{1:.1f},{2:.1f},{3:.1f}".format(turnError, oerror, odom_location[0], odom_location[1]))
+        print("{0:.1f},{1:.1f},{2:.1f},{3:.1f}".format(brain.timer.time(MSEC), y_error_in, odom_location[1], oerror))
+        loop = loop + 0.07
+        wait(5, MSEC)
+    brain.timer.clear()
+    DriveLeft.stop(BRAKE)
+    DriveRight.stop(BRAKE)
+    print("-=-=End Drive=-=-")
+
+def coordinate_to_angle_deg(x, y):
+    if x != 0:
+        angle = math.atan(y / x) *180 / math.pi
+    elif y >= 0:
+        angle = 90
+    else:
+        angle = -90
+    return angle
+
+def convert_atan_to_rotation(theta, relX):
+    if (relX) >= 0:
+        out = 90- theta
+    else:
+        out = -(90+theta)
+    return out
+
+def oPID_Turn(degrees, kp=0.8, kd=0.9, ki=0.01, runtime=5, err_th=2, V_TH=3):
+    brain.timer.clear()
+    DriveLeft.stop()
+    DriveRight.stop()
+    DriveLeft.set_position(0, DEGREES)
+    DriveRight.set_position(0, DEGREES)
+    turngoal = degrees
+    CONV_DEG_TO_PCT = 100/180
+    vPCT = 9999
+    error = 9999
+    Ierror = 0
+    pre_error = 0
+    Derror = 0
+    I_th = degrees * 0.1
+    V_TH = 3
+    err_th = 3#5
+    DriveLeft.spin(FORWARD)
+    DriveRight.spin(REVERSE)
+    brain.screen.clear_screen() 
+    brain.timer.clear()
+    while ((math.fabs(vPCT) > V_TH) or (math.fabs(error) > err_th)) and (brain.timer.time(SECONDS) < runtime):
+        # current_dir_DEG = brain_inertial.rotation(DEGREES)
+        current_dir_DEG = inertial.rotation(DEGREES)
+        error = degrees - current_dir_DEG
+        Ierror = Ierror + error
+        if error <= err_th or error > I_th:
+            Ierror = 0
+        Derror = error - pre_error
+        velocity = error * kp + Derror * kd + Ierror * ki
+        vPCT = velocity * CONV_DEG_TO_PCT
+        vPCT = min(100, max(-100, vPCT))
+        lv = vPCT 
+        rv = vPCT
+        pre_error = error
+        DriveLeft.set_velocity(lv, PERCENT)
+        DriveRight.set_velocity(rv, PERCENT)
+        # print("===========")
+        # print("d:{0:.1f},c:{1:.1f}".format(degrees,current_dir_DEG))
+        # print("P:{0:.1f},D:{1:.1f}".format(error, Derror))
+        # print("I:{0:.1f},V:{1:.1f}".format(Ierror, vPCT))
+        # print("t:{0:.1f}".format(brain.timer.time(SECONDS)))
+        # brain.screen.set_cursor(1, 1)
+        # brain.screen.print("d:{0:.1f},c:{1:.1f}".format(degrees,current_dir_DEG))
+        # brain.screen.set_cursor(2, 1)
+        # brain.screen.print("P:{0:.1f},D:{1:.1f}".format(error, Derror))
+        # brain.screen.set_cursor(3,1)
+        # brain.screen.print("I:{0:.1f}".format(Ierror))
+        # brain.screen.set_cursor(4,1)
+        # brain.screen.print("t:{0:.1f}".format(brain.timer.time(SECONDS)))
+        wait(20)
+    DriveLeft.stop()
+    DriveRight.stop()
+    brain.timer.clear()
+    print("-=-=End Turn=-=-")
+
+def main():
+    ou = Thread(odometry_update)
+    wait(100)
+    oPID_Drive(0,12.0)
+    dbg = Thread( debug )
+    # PID_Drive(4,0,20)
+    # PID_Turn(90)
+
+def autonomous():
+    brain.screen.clear_screen()
+    brain.screen.print("autonomous code")
+    # place automonous code here
+    main()
+
+def user_control():
+    brain.screen.clear_screen()
+    brain.screen.print("driver control")
+    # place driver control in this while loop
+    # main()
+
+def motorInit():
+    # global ambience
+    print("=====NEW=RUN=====")
+    brain.screen.set_font(FontType.PROP60)
+    brain.screen.clear_screen()
+    brain.screen.draw_rectangle(0,0,479,239,Color.RED)
+    brain.screen.set_cursor(1,1)
+    brain.screen.print("motor init")
+
+    DriveLeft.set_max_torque(100, PERCENT)
+    DriveRight.set_max_torque(100, PERCENT)
+    DriveLD.set_max_torque(100, PERCENT)
+    DriveLU.set_max_torque(100, PERCENT)
+    DriveRD.set_max_torque(100, PERCENT)
+    DriveRU.set_max_torque(100, PERCENT)
+
+    DriveLeft.set_velocity(100, PERCENT)
+    DriveRight.set_velocity(100, PERCENT)
+    DriveLD.set_velocity(100, PERCENT)
+    DriveLU.set_velocity(100, PERCENT)
+    DriveRD.set_velocity(100, PERCENT)
+    DriveRU.set_velocity(100, PERCENT)
+
+    intakeL.set_max_torque(100, PERCENT)
+    intakeR.set_max_torque(100, PERCENT)
+    intake.set_max_torque(100, PERCENT)
+    intakeL.set_velocity(INTAKE_V_PC, PERCENT)
+    intakeR.set_velocity(INTAKE_V_PC, PERCENT)
+    intake.set_velocity(INTAKE_V_PC, PERCENT)
+
+    arm.set_max_torque(100, PERCENT)
+    arm.set_velocity(100, PERCENT)
+    arm.set_position(0, DEGREES)
+    arm.set_timeout(1, SECONDS)
+    arm.set_stopping(COAST)
+
+    dunker.set_max_torque(100, PERCENT)
+    dunker.set_velocity(100, PERCENT)
+    dunker.set_position(0, DEGREES)
+    dunker.set_stopping(HOLD)
+
+    rotation.set_position(0)
+    odom.set_position(0)
+
+    color.set_light(LedStateType.OFF)
+    color2.set_light(LedStateType.OFF)
+
+    # getAmbientLight()
+    if False:
+        pass#exit()
+    elif True:
+        brain.screen.clear_screen()
+        brain.screen.draw_rectangle(0,0,479,239,Color.GREEN)
+        brain.screen.print("MOTORINIT done")
+
+def calibrateInertial():
+    wait(5)
+    inertial.calibrate()
+    print("start cal")
+    while inertial.is_calibrating():
+        sleep(5)
+    wait(20)
+    inertial.set_rotation(inertial_starting_deg)
+    print("setRot")
+    brain.screen.clear_screen()
+    brain.screen.draw_rectangle(0,0,479,239,Color.RED)
+    brain.screen.set_cursor(1,1)
+    brain.screen.print("waiting for auton")    
+
+# create competition instance
+# comp = Competition(user_control, autonomous)
+
+# actions to do when the program starts
+motorInit()
+calibrateInertial()
+main()

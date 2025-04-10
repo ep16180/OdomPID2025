@@ -65,11 +65,11 @@ def debug():
         controller.screen.set_cursor(3,1)
         controller.screen.print("dir:{0:.1f}".format(odom_location[2]))
 
-        brain.screen.clear_screen()
-        brain.screen.set_cursor(1,1)
-        brain.screen.print("x:{}".format(odom_location[0]))
-        brain.screen.set_cursor(2,1)
-        brain.screen.print("y:{}".format(odom_location[1]))
+        # brain.screen.clear_screen()
+        # brain.screen.set_cursor(1,1)
+        # brain.screen.print("x:{}".format(odom_location[0]))
+        # brain.screen.set_cursor(2,1)
+        # brain.screen.print("y:{}".format(odom_location[1]))
 
         # print("{0:.1f},{1:.1f},{2:.1f}".format(brain.timer.time(MSEC), odom_location[3], DriveLeft.position(DEGREES)))
         wait(100)
@@ -79,6 +79,33 @@ def sinc(x):
         return 1
     else:
         return math.sin(x) / x
+
+def odometry_calc(odom_location):
+   
+    pre_x = odom_location[0]
+    pre_y = odom_location[1]
+    pre_dir_deg = odom_location[2]
+    pre_odom_reading_deg = odom_location[3]
+
+    current_odom_reading_deg = odom.position(DEGREES)
+    current_direction_deg = inertial.rotation(DEGREES)
+
+    piover180 = math.pi / 180
+
+    d_odom_length_in = (current_odom_reading_deg - pre_odom_reading_deg) * 8.66/360
+    d_direction_rad = (current_direction_deg - pre_dir_deg) * piover180
+
+    relative_y = d_odom_length_in * sinc(d_direction_rad)
+    sinc2 = sinc(d_direction_rad/2)
+    relative_x = d_odom_length_in * d_direction_rad / 2 * sinc2 * sinc2
+    
+    pre_dir_rad = pre_dir_deg * piover180
+    s = math.sin(pre_dir_rad)
+    c = math.cos(pre_dir_rad)
+    absolute_x = pre_x + (relative_x * c + relative_y * s)
+    absolute_y = pre_y + (relative_y * c - relative_x * s)
+
+    return [absolute_x, absolute_y, current_direction_deg, current_odom_reading_deg]
 
 def odometry_update():
     global odom_location
@@ -281,7 +308,7 @@ def PID_Turn(degrees, kp=0.85, kd=0.9, ki=0.01, runtime=5, err_th=2, V_TH=3):
     brain.timer.clear()
     print("-=-=End Turn=-=-")
 
-def oPID_Drive(tx, ty, direction=1, curve=False, V_MX_MAG=60, kp=0.35, kd=0.6, ki=0.01, timeout_flag=True, timeout=6000, tkp=0.4, tkd=0.7, tki=0.01, baseV=60): #0.8 tkp old
+def oPID_Drive(tx, ty, direction=1, curve=False, V_MX_MAG=60, kp=0.35, kd=2.5, ki=0.01, timeout_flag=True, timeout=6000, tkp=0.4, tkd=0.1, tki=0.01, baseV=60): #0.8 tkp old
     global current_pos_DEG, Distance_DEG, error, velocity, sign, odom_location
     loop = 0
     targetX = tx
@@ -312,8 +339,8 @@ def oPID_Drive(tx, ty, direction=1, curve=False, V_MX_MAG=60, kp=0.35, kd=0.6, k
     # Distance_DEG = ((inches) * 720) / 39.37007 #GR=1/2.5
     # Distance_DEG = ((inches) * 900) / 39.37007 #GR=1/2
     # Distance_DEG = ((inches) * 830.7692308) / 39.37007 #GR=3/5
-    Err_th = 0
-    Err_th = 25#10 #Distance_DEG * 0.2
+    # Err_th = 0
+    Err_th = 12#10 #Distance_DEG * 0.2
     initial_relX = tx - odom_location[0]
     initial_relY = ty - odom_location[1]
     error_dist_in = math.sqrt((tx - odom_location[0]) * (tx - odom_location[0]) + (ty - odom_location[1]) * (ty - odom_location[1]))
@@ -339,6 +366,7 @@ def oPID_Drive(tx, ty, direction=1, curve=False, V_MX_MAG=60, kp=0.35, kd=0.6, k
     oErrTH = error_dist_in * 0.2
     while (abs(oerror) > Err_th) and brain.timer.time(MSEC) < timeout_MSEC : #and x_error_in < x_err_th_in and y_error_in < y_err_th_in:
         #adjusting angle
+        # odom_location = odometry_calc(odom_location)
         curr_x = odom_location[0]
         curr_y = odom_location[1]
         x_error_in = tx - curr_x
@@ -391,14 +419,14 @@ def oPID_Drive(tx, ty, direction=1, curve=False, V_MX_MAG=60, kp=0.35, kd=0.6, k
             final_rv = -100
 
         #s-curve
-        kv = loop*loop
+        kv = loop*0.075
         if kv > 1:
             kv = 1
         DriveLeft.set_velocity(final_lv*kv, PERCENT)
         DriveRight.set_velocity(-final_rv*kv, PERCENT)
 
-        # print("{0:.1f},{1:.1f},{2:.1f},{3:.1f}".format(turnError, oerror, odom_location[0], odom_location[1]))
-        print("{0:.1f},{1:.1f},{2:.1f},{3:.1f}".format(brain.timer.time(MSEC), y_error_in, odom_location[1], oerror))
+        print("{0:.1f},{1:.1f},{2:.1f},{3:.1f}".format(turnError, oerror, odom_location[0], odom_location[1]))
+        # print("{0:.1f},{1:.1f},{2:.1f},{3:.1f}".format(brain.timer.time(MSEC), y_error_in, odom_location[1], oerror))
         loop = loop + 0.07
         wait(5, MSEC)
     brain.timer.clear()

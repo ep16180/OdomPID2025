@@ -138,7 +138,7 @@ def odometry_update():
 
         wait(1)
 
-def PID_Drive(inches, turngoal, V_MX_MAG=60, kp=0.35, kd=0.3, ki=0.01, timeout_flag=True, timeout=6000, tkp=0.8, tkd=0.7, tki=0.01, baseV=60):
+def PID_Drive(inches, turngoal, V_MX_MAG=60, kp=0.35, kd=0.3, ki=0.01, timeout_flag=True, timeout=6000, tkp=0.8, tkd=0.7, tki=0.01, baseV=70):
     global current_pos_DEG, Distance_DEG, error, velocity, vexcode_brain_precision, vexcode_console_precision, sign
     loop = 0
     state = 0
@@ -344,6 +344,7 @@ def oPID_Drive(tx, ty, direction=1, curve=False, V_MX_MAG=60, kp=0.35, kd=2.5, k
     initial_relX = tx - odom_location[0]
     initial_relY = ty - odom_location[1]
     error_dist_in = math.sqrt((tx - odom_location[0]) * (tx - odom_location[0]) + (ty - odom_location[1]) * (ty - odom_location[1]))
+    target_dist_in = error_dist_in
     I_th = error_dist_in * 0.1
     CONV_DEG_TO_PCT = 100/180
     initial_angle = odom_location[2]
@@ -407,8 +408,8 @@ def oPID_Drive(tx, ty, direction=1, curve=False, V_MX_MAG=60, kp=0.35, kd=2.5, k
             velocity = oerror * kp + Derror * kd + Ierror * ki
             velocity = min(V_MX_MAG, max(-V_MX_MAG, velocity))
         pre_error = oerror
-        final_lv = velocity + lv
-        final_rv = velocity + rv
+        final_lv = velocity# + lv
+        final_rv = velocity# + rv
         if final_lv > 100:
             final_lv = 100
         if final_lv < -100:
@@ -418,14 +419,23 @@ def oPID_Drive(tx, ty, direction=1, curve=False, V_MX_MAG=60, kp=0.35, kd=2.5, k
         if final_rv < -100:
             final_rv = -100
 
-        #s-curve
+        #s-curve start
         kv = loop*0.075
         if kv > 1:
             kv = 1
+        #s-curve stop
+        # if target_dist_in > 20 and abs(oerror) < 500 and abs(oerror) > 100:            
+        #     kv = max(0.4, abs(oerror)/500)
+        x=1
+        if error_dist_in < target_dist_in * 0.4:
+            x = error_dist_in/(target_dist_in*0.4) - 1
+            # max(0.2, error_dist_in/(target_dist_in*0.3))
+            # kv = (x * x)*0.5 + 0.5
+            kv = 1-(x * x)*0.5
         DriveLeft.set_velocity(final_lv*kv, PERCENT)
         DriveRight.set_velocity(-final_rv*kv, PERCENT)
 
-        print("{0:.1f},{1:.1f},{2:.1f},{3:.1f}".format(turnError, oerror, odom_location[0], odom_location[1]))
+        print("{0:.1f},{1:.1f}".format(final_lv*kv, DriveLeft.velocity(PERCENT)))
         # print("{0:.1f},{1:.1f},{2:.1f},{3:.1f}".format(brain.timer.time(MSEC), y_error_in, odom_location[1], oerror))
         loop = loop + 0.07
         wait(5, MSEC)
@@ -508,7 +518,9 @@ def oPID_Turn(degrees, kp=0.8, kd=0.9, ki=0.01, runtime=5, err_th=2, V_TH=3):
 def main():
     ou = Thread(odometry_update)
     wait(100)
-    oPID_Drive(0,12.0)
+    # oPID_Drive(0,12.0, V_MX_MAG= 50)
+    oPID_Drive(0,25.0, V_MX_MAG= 70, kp=0.3, ki=0, kd=0)
+    # oPID_Drive(0,47.0,V_MX_MAG=70, kd=2.5,tkp=0.2)
     dbg = Thread( debug )
     # PID_Drive(4,0,20)
     # PID_Turn(90)

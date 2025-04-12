@@ -48,7 +48,7 @@ gps_y_offset_mm = -187.5 #-200
 # gps = Gps(Ports.PORT16, gps_x_offset_mm, gps_y_offset_mm, MM, 90)
 odom = Rotation(Ports.PORT13)
 
-inertial_starting_deg = -300.0
+inertial_starting_deg = -300
 # odom_location = [0.0, -70.0, 0.0, 0.0] #abs x in, abs y in, abs rotation deg, odom_reading_deg
 odom_location = [0.0, 0.0, inertial_starting_deg, 0.0] #test
 
@@ -445,9 +445,9 @@ def oPID_Drive(tx, ty, direction=1, curve=False, V_MX_MAG=60, kp=0.35, kd=2.5, k
     DriveRight.stop(motor_stopping)
     print("-=-=End Drive=-=-")
 
-def coordinate_to_angle_deg(x, y):
+def coordinate_to_rot_angle_deg(x, y):
     if x != 0:
-        angle = math.atan(y / x) *180 / math.pi
+        angle = math.atan(x/y) *180 / math.pi
     elif y >= 0:
         angle = 90
     else:
@@ -476,7 +476,7 @@ def oPID_Turn(tx, ty, kp=0.85, kd=0.9, ki=0.01, runtime=5, err_th=2, V_TH=3):
     
     x_error_in = tx - curr_X
     y_error_in = ty - curr_Y
-    turngoal = coordinate_to_angle_deg(x_error_in, y_error_in) + curr_rot_deg - curr_rot_deg_in_360
+    turngoal = coordinate_to_rot_angle_deg(x_error_in, y_error_in) + curr_rot_deg - curr_rot_deg_in_360
     # print(turngoal)
     # print(curr_rot_deg_in_360)
     # print(curr_rot_deg)

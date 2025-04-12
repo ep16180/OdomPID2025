@@ -48,9 +48,9 @@ gps_y_offset_mm = -187.5 #-200
 # gps = Gps(Ports.PORT16, gps_x_offset_mm, gps_y_offset_mm, MM, 90)
 odom = Rotation(Ports.PORT13)
 
-inertial_starting_deg = 0
+inertial_starting_deg = 0.0
 # odom_location = [0.0, -70.0, 0.0, 0.0] #abs x in, abs y in, abs rotation deg, odom_reading_deg
-odom_location = [0.0, 0.0, inertial_starting_deg, 0.0] #test
+odom_location = [-23.0, 23.0, inertial_starting_deg, 0.0] #test
 
 INTAKE_V_PC = 100
 
@@ -519,13 +519,19 @@ def oPID_Turn(degrees, kp=0.8, kd=0.9, ki=0.01, runtime=5, err_th=2, V_TH=3):
 def main():
     ou = Thread(odometry_update)
     wait(100)
-    # oPID_Drive(0,12.0, V_MX_MAG= 50)
-    # oPID_Drive(0,25.0, V_MX_MAG= 60, kp=0.25, ki=0.001, kd=0.1, Err_th=348, motor_stopping=BrakeType.COAST) # works
-    oPID_Drive(0,20.0, V_MX_MAG= 60, kp=0.25, ki=0.001, kd=0.1, Err_th=292, motor_stopping=BrakeType.COAST) # working
-    # oPID_Drive(0,47.0,V_MX_MAG=70, kd=2.5,tkp=0.2)
     dbg = Thread( debug )
-    # PID_Drive(4,0,20)
-    # PID_Turn(90)
+    # example for oPID_Drive():
+    # oPID_Drive(0,25.0, V_MX_MAG= 60, kp=0.25, ki=0.001, kd=0.1, Err_th=348, motor_stopping=BrakeType.COAST) # works
+    # oPID_Drive(0,20.0, V_MX_MAG= 60, kp=0.25, ki=0.001, kd=0.1, Err_th=292, motor_stopping=BrakeType.COAST) # working
+
+    PID_Turn(90)
+    wait(10)
+    PID_Turn(180)
+    wait(10)
+    PID_Turn(270)
+    wait(10)
+    PID_Turn(360)
+
 
 def autonomous():
     brain.screen.clear_screen()

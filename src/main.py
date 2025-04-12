@@ -48,9 +48,9 @@ gps_y_offset_mm = -187.5 #-200
 # gps = Gps(Ports.PORT16, gps_x_offset_mm, gps_y_offset_mm, MM, 90)
 odom = Rotation(Ports.PORT13)
 
-inertial_starting_deg = 0.0
+inertial_starting_deg = -300.0
 # odom_location = [0.0, -70.0, 0.0, 0.0] #abs x in, abs y in, abs rotation deg, odom_reading_deg
-odom_location = [-23.0, 23.0, inertial_starting_deg, 0.0] #test
+odom_location = [0.0, 0.0, inertial_starting_deg, 0.0] #test
 
 INTAKE_V_PC = 100
 
@@ -461,22 +461,34 @@ def convert_atan_to_rotation(theta, relX):
         out = -(90+theta)
     return out
 
-def oPID_Turn(degrees, kp=0.8, kd=0.9, ki=0.01, runtime=5, err_th=2, V_TH=3):
+def oPID_Turn(tx, ty, kp=0.85, kd=0.9, ki=0.01, runtime=5, err_th=2, V_TH=3):
     brain.timer.clear()
     DriveLeft.stop()
     DriveRight.stop()
     DriveLeft.set_position(0, DEGREES)
     DriveRight.set_position(0, DEGREES)
-    turngoal = degrees
+    curr_X = odom_location[0]
+    curr_Y = odom_location[1]
+    curr_rot_deg = odom_location[2]
+    curr_rot_deg_in_360 = curr_rot_deg % 360
+    if curr_rot_deg_in_360 > 180:
+        curr_rot_deg_in_360 -= 360
+    
+    x_error_in = tx - curr_X
+    y_error_in = ty - curr_Y
+    turngoal = coordinate_to_angle_deg(x_error_in, y_error_in) + curr_rot_deg - curr_rot_deg_in_360
+    # print(turngoal)
+    # print(curr_rot_deg_in_360)
+    # print(curr_rot_deg)
     CONV_DEG_TO_PCT = 100/180
     vPCT = 9999
     error = 9999
     Ierror = 0
     pre_error = 0
     Derror = 0
-    I_th = degrees * 0.1
-    V_TH = 3
-    err_th = 3#5
+    I_th = turngoal * 0.1
+    V_TH = 2
+    err_th = 1#5
     DriveLeft.spin(FORWARD)
     DriveRight.spin(REVERSE)
     brain.screen.clear_screen() 
@@ -484,7 +496,7 @@ def oPID_Turn(degrees, kp=0.8, kd=0.9, ki=0.01, runtime=5, err_th=2, V_TH=3):
     while ((math.fabs(vPCT) > V_TH) or (math.fabs(error) > err_th)) and (brain.timer.time(SECONDS) < runtime):
         # current_dir_DEG = brain_inertial.rotation(DEGREES)
         current_dir_DEG = inertial.rotation(DEGREES)
-        error = degrees - current_dir_DEG
+        error = turngoal - current_dir_DEG
         Ierror = Ierror + error
         if error <= err_th or error > I_th:
             Ierror = 0
@@ -523,14 +535,8 @@ def main():
     # example for oPID_Drive():
     # oPID_Drive(0,25.0, V_MX_MAG= 60, kp=0.25, ki=0.001, kd=0.1, Err_th=348, motor_stopping=BrakeType.COAST) # works
     # oPID_Drive(0,20.0, V_MX_MAG= 60, kp=0.25, ki=0.001, kd=0.1, Err_th=292, motor_stopping=BrakeType.COAST) # working
-
-    PID_Turn(90)
-    wait(10)
-    PID_Turn(180)
-    wait(10)
-    PID_Turn(270)
-    wait(10)
-    PID_Turn(360)
+    oPID_Turn(-10, 10)
+    print(odom_location[2])
 
 
 def autonomous():

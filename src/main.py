@@ -521,7 +521,7 @@ def main():
     wait(100)
     # oPID_Drive(0,12.0, V_MX_MAG= 50)
     # oPID_Drive(0,25.0, V_MX_MAG= 60, kp=0.25, ki=0.001, kd=0.1, Err_th=348, motor_stopping=BrakeType.COAST) # works
-    oPID_Drive(0,24.0, V_MX_MAG= 60, kp=0.25, ki=0.001, kd=0.1, Err_th=300, motor_stopping=BrakeType.COAST)
+    oPID_Drive(0,20.0, V_MX_MAG= 60, kp=0.25, ki=0.001, kd=0.1, Err_th=292, motor_stopping=BrakeType.COAST) # working
     # oPID_Drive(0,47.0,V_MX_MAG=70, kd=2.5,tkp=0.2)
     dbg = Thread( debug )
     # PID_Drive(4,0,20)
